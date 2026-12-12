@@ -97,3 +97,45 @@ def test_corpus(collection, repo, fake_embeddings, monkeypatch):
     assert indexer.index_corpus(None, collection) == 4
     assert indexer.index_corpus(None, collection) == 0
     assert collection.get(ids=['1:101'], include=['metadatas'])['metadatas'][0]['id_document'] == 10
+
+
+def test_indexation_enrichit_vecteur_sans_alterer_document(collection, repo, monkeypatch):
+    captured = []
+
+    def capture_embed(texts):
+        captured.extend(texts)
+        return [[1., 0.] for _ in texts]
+
+    monkeypatch.setattr(indexer, 'embed_clauses', capture_embed)
+    assert add(collection) == 4
+    assert any(t.startswith('[Article 10 — resiliation] ') for t in captured)
+    stored = collection.get(ids=['1:101'], include=['documents'])['documents'][0]
+    assert stored == CLAUSES[0]['texte']
+
+
+def test_retrieve_article_explicite_fr_et_arabe(collection, fake_embeddings, monkeypatch):
+    from src.rag import retriever
+
+    custom_clauses = {
+        1: [
+            {'id_clause': 106, 'texte': "L'assureur peut réviser les tarifs annuellement.", 'theme': 'resiliation', 'page_debut': 1, 'reference': 'Article 6'},
+            {'id_clause': 116, 'texte': "Disposition accessoire de l'article 16.", 'theme': 'autre', 'page_debut': 4, 'reference': 'Article 16'},
+        ],
+        2: [
+            {'id_clause': 206, 'texte': "Version étrangère article 6.", 'theme': 'resiliation', 'page_debut': 1, 'reference': 'Article 6'},
+        ],
+    }
+    monkeypatch.setattr(indexer.clause_repository, 'list_clauses', lambda conn, version: custom_clauses[version])
+    add(collection, version=1)
+    add(collection, version=2)
+
+    class StubTranslator:
+        def ask_json(self, prompt, schema):
+            return schema(query_fr="Que prévoit l'article 6 ?")
+
+    for q in ("Que prévoit l'Article 6 ?", "شنو كيقول المادة 6؟", "الفصل 6"):
+        hits = retriever.retrieve_clauses(q, 1, k=2, collection=collection, llm=StubTranslator())
+        assert hits
+        assert hits[0]['metadata']['id_clause'] == 106
+        assert hits[0]['metadata']['reference_clause'] == 'Article 6'
+        assert all(h['metadata']['id_version'] == 1 for h in hits)

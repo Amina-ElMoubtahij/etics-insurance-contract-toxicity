@@ -2,6 +2,7 @@
 import argparse
 from functools import lru_cache
 from pathlib import Path
+import re
 
 import chromadb
 from sentence_transformers import SentenceTransformer
@@ -71,6 +72,26 @@ def list_versions(conn, id_version=None):
         return fetch_all(cursor)
 
 
+def _format_text_for_embedding(text: str, reference_clause: str = '', theme: str = '') -> str:
+    """Préfixe le texte vectorisé avec la référence et le thème sans modifier le document brut."""
+    clean_text = text.strip()
+    ref = (reference_clause or '').strip()
+    th = (theme or '').strip()
+    if ref and th:
+        prefix = f'[{ref} — {th}]'
+    elif ref:
+        prefix = f'[{ref}]'
+    elif th:
+        prefix = f'[{th}]'
+    else:
+        return clean_text
+    if clean_text.startswith(prefix):
+        return clean_text
+    if ref and clean_text.startswith('[') and ref.casefold() in clean_text[:len(ref) + 20].casefold():
+        return clean_text
+    return f'{prefix} {clean_text}'
+
+
 def index_version(conn, id_version, assureur, produit, reference, collection=None, id_document=None):
     """Ajoute uniquement les clauses absentes ; les versions sont immuables."""
     if collection is None:
@@ -102,11 +123,71 @@ def index_version(conn, id_version, assureur, produit, reference, collection=Non
         new = [key for key in batch if key not in existing]
         if not new:
             continue
-        texts = [records[key][0] for key in new]
-        collection.add(ids=new, documents=texts, embeddings=embed_clauses(texts),
+        raw_texts = [records[key][0] for key in new]
+        embed_texts = [
+            _format_text_for_embedding(
+                records[key][0],
+                records[key][1].get('reference_clause', ''),
+                records[key][1].get('theme', ''),
+            )
+            for key in new
+        ]
+        collection.add(ids=new, documents=raw_texts, embeddings=embed_clauses(embed_texts),
                        metadatas=[records[key][1] for key in new])
         count += len(new)
     return count
+
+
+def find_clauses_by_reference(id_version: int, article_numbers: list[str], collection=None) -> list[dict]:
+    """Retourne les clauses d'une version dont la référence correspond aux numéros demandés."""
+    targets = []
+    for num in article_numbers or []:
+        clean = str(num).strip()
+        if clean and clean not in targets:
+            targets.append(clean)
+    if not targets:
+        return []
+    if collection is None:
+        collection = get_collection()
+    raw = collection.get(where={'id_version': int(id_version)}, include=['documents', 'metadatas'])
+    ids = raw.get('ids') or []
+    docs = raw.get('documents') or []
+    metas = raw.get('metadatas') or []
+
+    matched = []
+    for key, text, meta in zip(ids, docs, metas):
+        if not isinstance(meta, dict) or meta.get('id_version') != int(id_version):
+            continue
+        if not isinstance(text, str) or not text.strip():
+            continue
+        ref_clause = str(meta.get('reference_clause') or '').strip()
+        header = text.strip()[:80]
+        hit_order = None
+        for idx, num in enumerate(targets):
+            escaped = re.escape(num)
+            if ref_clause:
+                pattern = rf'(?<![0-9.]){escaped}(?![0-9.])'
+                if re.search(pattern, ref_clause):
+                    hit_order = idx
+                    break
+            else:
+                pattern = (
+                    r'(?:article|art\.?|clause|section|chapitre|titre|المادة|الماده|مادة|الفصل|فصل|البند|بند)'
+                    rf'\s*(?:n°|#|:|-)?\s*(?<![0-9.]){escaped}(?![0-9.])'
+                )
+                if re.search(pattern, header, flags=re.IGNORECASE):
+                    hit_order = idx
+                    break
+        if hit_order is not None:
+            cid = meta.get('id_clause')
+            sort_cid = int(cid) if isinstance(cid, int) else 0
+            matched.append((
+                hit_order,
+                sort_cid,
+                {'id': key, 'texte': text, 'metadata': meta, 'distance': 0.0},
+            ))
+    matched.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in matched]
 
 
 def index_corpus(conn, collection=None, id_version=None):

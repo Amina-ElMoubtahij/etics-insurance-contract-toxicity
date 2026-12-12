@@ -37,3 +37,25 @@ def get_or_create_produit(conn, id_assureur: int, nom_produit: str,
         id=id_var,
     )
     return int(id_var.getvalue()[0])
+
+
+def get_produit(conn, id_produit: int) -> dict | None:
+    """Retourne un produit avec le nom de son assureur, ou None s'il est absent."""
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT p.id_produit, p.nom_produit, p.famille, p.id_assureur, a.nom_assureur "
+        "FROM PRODUIT p "
+        "JOIN ASSUREUR a ON a.id_assureur = p.id_assureur "
+        "WHERE p.id_produit = :id",
+        id=id_produit,
+    )
+    row = cur.fetchone()
+    if not row:
+        return None
+    return {
+        "id_produit": row[0],
+        "nom_produit": row[1],
+        "famille": row[2],
+        "id_assureur": row[3],
+        "nom_assureur": row[4],
+    }

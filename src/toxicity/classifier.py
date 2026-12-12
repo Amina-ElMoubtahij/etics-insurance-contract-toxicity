@@ -14,8 +14,8 @@ from src.database.connection import get_connection
 from src.llm.client import LLMClient
 from src.toxicity.schemas import ToxicityVerdict
 
-PROMPT_VERSION = "1.0"
-PROMPT_PATH = Path(__file__).parent / "prompts" / "toxicity_v1.txt"
+PROMPT_VERSION = "2.0"
+PROMPT_PATH = Path(__file__).parent / "prompts" / "toxicity_v2.txt"
 
 
 class ToxicityAnalysisError(RuntimeError):

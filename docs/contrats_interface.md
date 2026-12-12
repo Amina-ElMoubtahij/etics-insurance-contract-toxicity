@@ -37,7 +37,8 @@ Les signatures publiques constituent le contrat d'intégration entre les membres
 | Fonction | Retour | Utilisation |
 |---|---|---|
 | `find_version_by_hash(conn, hash_contenu)` | `dict` ou `None` : id_version, id_document, type_document, reference, numero_version, id_produit | workflow : vérifier si le PDF est déjà connu |
-| `create_version(conn, id_produit, type_document, reference, numero_version, date_effet, hash_contenu)` | `int` — id_version | workflow : créer une version et réutiliser le DOCUMENT de même produit, type et référence |
+| `get_version(conn, id_version)` | `dict` ou `None` (mêmes colonnes + `date_depot`) | workflow (`attach_cg`), cache (`is_cg_reusable`), API |
+| `create_version(conn, id_produit, type_document, hash_contenu, reference=None, numero_version=None, date_effet=None)` | `int` — id_version | workflow : créer une version et réutiliser le DOCUMENT de même produit, type et référence |
 | `find_cg(conn, id_produit, reference=None, numero_version=None)` | `list[dict]` | workflow : rechercher les CG candidates, de la plus récente à la plus ancienne |
 | `link_versions(conn, id_version_source, id_version_cible, type_relation)` | `None` | workflow : relier le CP à la CG (`SE_REFERE_A`) |
 | `get_cg_of_cp(conn, id_version_cp)` | `int` — id_version de la CG ou `None` | workflow, rapport |
@@ -94,7 +95,8 @@ Règles :
 | Fonction | Retour | Utilisation |
 |---|---|---|
 | `create_rapport(conn, id_version_cp, id_version_cg, niveau_risque, synthese, limites, selections)` | `int` — id_rapport | generate_report (Driss / Amina) |
-| `get_dernier_rapport(conn, id_version_cp)` | `dict` avec la liste des clauses sélectionnées, leur statut, leur motif et leur dernière analyse, ou `None` | API GET /rapport (Amina) |
+| `get_dernier_rapport(conn, id_version_cp)` | `dict` avec la liste des clauses sélectionnées, leur statut, leur motif et leur dernière analyse, ou `None` | workflow (`process_cp`), API |
+| `get_rapport_by_id(conn, id_rapport)` | `dict` complet (métadonnées assureur/produit/CG, clauses sélectionnées, `evaluations` T01–T06) ou `None` | API `GET /api/v1/rapport/{rapport_id}` |
 
 `selections` :
 
@@ -269,8 +271,8 @@ Les sections peuvent contenir récursivement des sous-sections.
 | Ayoub (T6) | `validator.validate_structure(sections, texte)` | Structure extraite et texte → `list[str]` | Vérifier la cohérence des sections et clauses |
 | Ayoub (T6) | `privacy.remove_personal_data(texte)` | Texte du CP ou de la CG → texte anonymisé | Masquer les données personnelles détectées avant l'appel au LLM |
 | Imane (T5) | `cache.is_cg_reusable(conn, id_version_cg)` | Connexion et ID de version CG → `bool` | Vérifier si les analyses existantes sont réutilisables |
-| Driss (T2, rapprochement) | `matching.select_clauses(conn, id_version_cp, id_version_cg)` | Connexion et IDs des versions CP et CG → `[(id_clause, statut, motif)]` | Déterminer les clauses à inclure dans le rapport |
-| Driss (T3, score) | `scoring.build_report(conn, id_version_cp, id_version_cg, selections, ...)` | Données du CP, de la CG et sélections → `{"niveau_risque", "synthese", "limites"}` | Construire le contenu du rapport |
+| Amina (T2/T7, rapprochement) | `matching.select_clauses(conn, id_version_cp, id_version_cg, *, mode="hybride", ...)` | Connexion et IDs des versions CP et CG → `[(id_clause, statut, motif)]` | Déterminer les clauses à inclure dans le rapport (mots-clés + sémantique ChromaDB) |
+| Driss (T3, score) | `scoring.build_report(conn, id_version_cp, id_version_cg, selections, *, cg_incertaine=False)` | Données du CP, de la CG et sélections → `{"niveau_risque", "synthese", "limites", ...}` | Construire le contenu du rapport |
 
 ### Précisions concernant `detect_document_type`
 
@@ -333,29 +335,25 @@ Objectif : vérifier que les informations d'identité extraites sont présentes 
 
 **Responsable : Youssef**
 
-Entrée :
+Implémentée dans `src/database/document_repository.py` : retourne le dictionnaire complet de la version (avec `id_document`, `type_document`, `reference`, `numero_version`, `date_effet`, `hash_contenu`, `date_depot`, `id_produit`) ou `None`.
 
-- Connexion Oracle.
-- ID de version.
-
-Sortie attendue :
-
-- Dictionnaire contenant les informations de la version.
-- `None` si la version n'existe pas.
-
-Objectif : permettre à `attach_cg` de retrouver les informations du CP à partir de son identifiant.
-
-Cette fonction reste à confirmer dans l'interface du repository.
-
-### `scoring.build_report(..., cg_incertaine=...)`
+### `scoring.build_report(conn, id_version_cp, id_version_cg, selections, *, cg_incertaine=False)`
 
 **Responsable : Driss**
 
-L'ajout éventuel de `cg_incertaine` permettrait au module de scoring de prendre en compte l'incertitude liée à la sélection de la CG.
+Implémentée dans `src/report/scoring.py` : interroge Oracle (`clause_repository`, `section_repository`, `analysis_repository`), appelle `calculer_rapport_scoring(...)`, et retourne `{"niveau_risque", "synthese", "limites", "score_moyen_clauses", "nb_clauses_totales", "nb_clauses_prioritaires", "pourcentage_prioritaires", "limites_liste"}`.
 
-Alternative : le workflow peut ajouter lui-même cette information aux limites du rapport.
+---
 
-La solution définitive doit être validée par l'équipe.
+## D. Intégration réelle de l'API FastAPI (`src/api/main.py` & `src/api/chat_routes.py`)
+
+En mode réel (`DEMO_MODE=false`, valeur par défaut), l'API est branchée directement sur Oracle, le workflow LangGraph, le RAG ChromaDB et `sql/analytics/` :
+
+- `POST /api/v1/cp` : valide et sauvegarde le PDF dans `settings.upload_dir`, appelle `workflow.process_cp(pdf_path)`, retourne `{status, statut, cp_id, rapport_id, motif, assureur, produit, reference_cg, version_cg, candidates, cg_recommandees}`.
+- `POST /api/v1/cp/{cp_id}/cg` (et `/cg/upload`) : accepte JSON `{cg_id}` (`workflow.choose_cg`) ou `multipart/form-data` PDF (`workflow.attach_cg`), retourne `{statut, status, rapport_id, cp_id, cg_id, cas_cg}`.
+- `GET /api/v1/rapport/{rapport_id}` : lit `rapport_repository.get_rapport_by_id` et retourne le rapport enrichi (métadonnées, `synthese`, métriques, `top_clauses` avec critères `T01`–`T06`, `limites`).
+- `GET /api/v1/stats/analytics` (et `/insurers`, `/criteria`, `/themes`) : exécute `sql/analytics/toxicity_by_*.sql` sur Oracle avec filtres optionnels `assureur` et `produit`.
+- `POST /api/v1/chat` (et `POST /chat`) : résout `id_version_cg` depuis `id_rapport` ou `cp_id` en base, exécute `chatbot.answer_question` (avec indexation paresseuse si besoin), et retourne `{mode, reponse, trouve, citations}`.
 
 ---
 

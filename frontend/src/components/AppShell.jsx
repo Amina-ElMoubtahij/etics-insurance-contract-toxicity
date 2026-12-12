@@ -8,7 +8,7 @@ const items = [
   { id: 'dashboard', label: 'Analytics', Icon: BarChart3 },
 ];
 
-export function AppShell({ screen, onNavigate, canOpenReport = false, cpLabel, children }) {
+export function AppShell({ screen, onNavigate, canOpenReport = false, cpLabel, demoMode = false, children }) {
   const active = screen === 'matching' ? 'upload' : screen;
 
   function navItem({ id, label, Icon }, compact = false) {
@@ -30,8 +30,10 @@ export function AppShell({ screen, onNavigate, canOpenReport = false, cpLabel, c
       <nav aria-label="Navigation principale" className="space-y-1.5">{items.map(item => navItem(item))}</nav>
       <div className="mt-8 px-3 text-[9px] font-bold uppercase tracking-[.18em] text-white/45">Dossier courant</div>
       <div className="mt-3 flex items-start gap-3 rounded-xl border border-white/10 bg-white/[.06] p-3"><span className="mt-0.5 text-white/70"><ShieldCheck size={16}/></span><div className="min-w-0"><div className="text-[10px] font-semibold text-white/85">{cpLabel ? 'Contrat importé' : 'Aucun contrat actif'}</div><div className="mt-1 truncate text-[10px] leading-4 text-white/50">{cpLabel || 'Déposez un CP pour démarrer une analyse.'}</div></div></div>
-      <div className="mt-auto rounded-2xl border border-white/10 bg-white/[.06] p-4"><div className="mb-2 flex items-center gap-2 text-xs font-semibold"><span className="grid h-6 w-6 place-items-center rounded-lg bg-white/10 text-gold"><Sparkles size={13}/></span>Transparence ETICS</div><p className="text-[10px] leading-4 text-white/55">Les réponses API marquées « Démo » utilisent des données simulées et non le contenu réel du document.</p></div>
-      <div className="mt-4 px-3 text-[9px] text-white/35">Interface de démonstration</div>
+      {demoMode && <>
+        <div className="mt-auto rounded-2xl border border-white/10 bg-white/[.06] p-4"><div className="mb-2 flex items-center gap-2 text-xs font-semibold"><span className="grid h-6 w-6 place-items-center rounded-lg bg-white/10 text-gold"><Sparkles size={13}/></span>Transparence ETICS</div><p className="text-[10px] leading-4 text-white/55">Les réponses API marquées « Démo » utilisent des données simulées et non le contenu réel du document.</p></div>
+        <div className="mt-4 px-3 text-[9px] text-white/35">Interface de démonstration</div>
+      </>}
     </aside>
 
     <div className="min-h-screen lg:pl-[258px]"><Navbar screen={screen}/>

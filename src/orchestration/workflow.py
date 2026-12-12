@@ -32,8 +32,13 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
+import logging
 from pathlib import Path
+import re
 from typing import Any
+import unicodedata
+
+_logger = logging.getLogger(__name__)
 
 from src.database import (
     assureur_repository,
@@ -254,7 +259,7 @@ def choose_cg(
         cp = _charger_version(conn, id_version_cp, CP)
         cg = _charger_version(conn, id_version_cg, CG)
 
-        _exiger_meme_produit(cp["id_produit"], cg["id_produit"])
+        _exiger_produits_compatibles(conn, cp, cg["id_produit"])
 
         if not clause_repository.list_clauses(conn, id_version_cg):
             raise CGNonStructuree(
@@ -442,8 +447,12 @@ def _chercher_cg_deposee(doc, id_version_cp=None, reference_attendue=None):
             _exiger_type(connu["type_document"], CG)
 
             if cp is not None:
-                _exiger_meme_produit(
-                    cp["id_produit"], connu["id_produit"]
+                _exiger_produits_compatibles(
+                    conn,
+                    cp,
+                    connu["id_produit"],
+                    reference_attendue=reference_attendue,
+                    reference_cg=connu.get("reference"),
                 )
 
             _exiger_meme_reference(
@@ -481,24 +490,23 @@ def _persister_cg_deposee(doc, cp, connu, identite, sections,
     # 3. Enregistrement dans une seule transaction.
     with get_connection() as conn:
         if connu is None:
-            id_assureur = assureur_repository.get_or_create_assureur(
-                conn, identite["assureur"]
-            )
-
-            id_produit = produit_repository.get_or_create_produit(
-                conn,
-                id_assureur,
-                identite["produit"],
-            )
-
-            if cp is not None:
-                _exiger_meme_produit(
-                    cp["id_produit"], id_produit
-                )
-
             _exiger_meme_reference(
                 reference_attendue, identite["reference"]
             )
+
+            if cp is not None:
+                id_produit = _resoudre_produit_cg_pour_cp(
+                    conn, cp, identite, reference_attendue
+                )
+            else:
+                id_assureur = assureur_repository.get_or_create_assureur(
+                    conn, identite["assureur"]
+                )
+                id_produit = produit_repository.get_or_create_produit(
+                    conn,
+                    id_assureur,
+                    identite["produit"],
+                )
 
             id_cg = document_repository.create_version(
                 conn,
@@ -522,7 +530,19 @@ def _persister_cg_deposee(doc, cp, connu, identite, sections,
         if cp is not None:
             _lier(conn, id_version_cp, id_cg)
 
+    _indexer_cg_rag(id_cg)
     return id_cg
+
+
+def _indexer_cg_rag(id_cg: int) -> None:
+    """Indexe la CG dans ChromaDB après validation Oracle (sans bloquer le parcours)."""
+    try:
+        from src.rag import indexer
+
+        with get_connection() as conn:
+            indexer.index_corpus(conn, id_version=id_cg)
+    except Exception as exc:
+        _logger.warning("Indexation RAG ignorée pour la CG %s : %s", id_cg, exc)
 
 
 def _extraire_cp(texte: str) -> dict:
@@ -779,15 +799,201 @@ def _exiger_valide(problemes: Any) -> None:
         )
 
 
+_MOTS_GENERIQUES_IDENTITE = frozenset({
+    "conditions", "generales", "particulieres", "contrat",
+    "assurance", "assurances", "complementaire", "multirisque",
+    "formule", "notice", "maroc", "sa",
+    "d", "de", "du", "des", "la", "le", "les", "l", "et", "en", "pour",
+    "cg", "cp",
+})
+
+
+def normaliser_identite(texte: str | None) -> str:
+    """Normalise un nom d'assureur ou de produit pour comparaison tolérante."""
+    if texte is None or not str(texte).strip():
+        return ""
+    sans_accents = "".join(
+        ch for ch in unicodedata.normalize("NFKD", str(texte).lower())
+        if not unicodedata.combining(ch)
+    )
+    propre = re.sub(r"[^a-z0-9]+", " ", sans_accents).strip()
+    tokens = propre.split()
+    filtres = [tok for tok in tokens if tok not in _MOTS_GENERIQUES_IDENTITE]
+    return " ".join(filtres) if filtres else " ".join(tokens)
+
+
+def _noms_compatibles(nom_a: str | None, nom_b: str | None) -> bool:
+    """Vérifie si deux libellés normalisés désignent le même assureur ou produit."""
+    norm_a = normaliser_identite(nom_a)
+    norm_b = normaliser_identite(nom_b)
+    if not norm_a or not norm_b:
+        return False
+    if norm_a == norm_b or norm_a.replace(" ", "") == norm_b.replace(" ", ""):
+        return True
+    tokens_a = set(norm_a.split())
+    tokens_b = set(norm_b.split())
+    if tokens_a <= tokens_b or tokens_b <= tokens_a:
+        return True
+    court, long_ = (norm_a, norm_b) if len(norm_a) <= len(norm_b) else (norm_b, norm_a)
+    if len(court) >= 4 and court in long_:
+        return True
+    inter = tokens_a & tokens_b
+    recouvrement = len(inter) / min(len(tokens_a), len(tokens_b))
+    jaccard = len(inter) / len(tokens_a | tokens_b)
+    return (len(inter) >= 2 and recouvrement >= 0.66) or jaccard >= 0.6
+
+
+def _lire_produit(
+    conn,
+    id_produit: int,
+    fallback: dict | None = None,
+) -> dict | None:
+    """Charge le produit et son assureur sans casser les doubles de tests."""
+    if fallback is not None:
+        assureur = fallback.get("nom_assureur") or fallback.get("assureur")
+        produit = fallback.get("nom_produit") or fallback.get("produit")
+        if assureur and produit:
+            return {
+                "id_produit": id_produit,
+                "nom_assureur": assureur,
+                "nom_produit": produit,
+            }
+    get_produit_fn = getattr(produit_repository, "get_produit", None)
+    if not callable(get_produit_fn):
+        return None
+    try:
+        return get_produit_fn(conn, id_produit)
+    except AttributeError:
+        return None
+
+
+def _formater_detail_comparaison(
+    detail_cp: str | None,
+    detail_cg: str | None,
+) -> str:
+    """Formate les valeurs comparées CP vs CG pour le message d'erreur 422."""
+    return f"(CP : {detail_cp or 'inconnu'} vs CG : {detail_cg or 'inconnu'})"
+
+
+def _compatibilite_identites(
+    info_cp: dict,
+    assureur_cg: str | None,
+    produit_cg: str | None,
+    reference_attendue: str | None,
+    reference_cg: str | None,
+) -> bool:
+    """Tolère les variantes d'intitulé produit ou la correspondance exacte de référence."""
+    assureur_ok = _noms_compatibles(info_cp.get("nom_assureur"), assureur_cg)
+    produit_ok = _noms_compatibles(info_cp.get("nom_produit"), produit_cg)
+    ref_att = _vide_en_none(reference_attendue)
+    ref_cg = _vide_en_none(reference_cg)
+    ref_exacte = ref_att is not None and ref_cg is not None and _cle(ref_att) == _cle(ref_cg)
+    return assureur_ok and (produit_ok or ref_exacte)
+
+
+def _resoudre_produit_cg_pour_cp(
+    conn,
+    cp: dict,
+    identite: dict,
+    reference_attendue: str | None,
+) -> int:
+    """Vérifie la compatibilité CP/CG et rattache au produit du CP sans créer de doublon."""
+    info_cp = _lire_produit(conn, cp["id_produit"], fallback=cp)
+    detail_cg = (
+        f"assureur='{identite.get('assureur')}', "
+        f"produit='{identite.get('produit')}'"
+    )
+    if info_cp is not None:
+        detail_cp = (
+            f"assureur='{info_cp.get('nom_assureur')}', "
+            f"produit='{info_cp.get('nom_produit')}'"
+        )
+        if _compatibilite_identites(
+            info_cp,
+            identite.get("assureur"),
+            identite.get("produit"),
+            reference_attendue,
+            identite.get("reference"),
+        ):
+            return cp["id_produit"]
+        _exiger_meme_produit(
+            cp["id_produit"],
+            -1,
+            detail_cp=detail_cp,
+            detail_cg=detail_cg,
+        )
+
+    id_assureur = assureur_repository.get_or_create_assureur(
+        conn, identite["assureur"]
+    )
+    id_produit = produit_repository.get_or_create_produit(
+        conn, id_assureur, identite["produit"]
+    )
+    _exiger_meme_produit(
+        cp["id_produit"],
+        id_produit,
+        detail_cg=detail_cg,
+    )
+    return id_produit
+
+
+def _exiger_produits_compatibles(
+    conn,
+    cp: dict,
+    id_produit_cg: int,
+    *,
+    reference_attendue: str | None = None,
+    reference_cg: str | None = None,
+) -> None:
+    """Vérifie la compatibilité entre deux produits Oracle déjà persistés."""
+    if cp["id_produit"] == id_produit_cg:
+        return
+    info_cp = _lire_produit(conn, cp["id_produit"], fallback=cp)
+    info_cg = _lire_produit(conn, id_produit_cg)
+    if info_cp is not None and info_cg is not None:
+        if _compatibilite_identites(
+            info_cp,
+            info_cg.get("nom_assureur"),
+            info_cg.get("nom_produit"),
+            reference_attendue,
+            reference_cg,
+        ):
+            return
+        detail_cp = (
+            f"assureur='{info_cp.get('nom_assureur')}', "
+            f"produit='{info_cp.get('nom_produit')}'"
+        )
+        detail_cg = (
+            f"assureur='{info_cg.get('nom_assureur')}', "
+            f"produit='{info_cg.get('nom_produit')}'"
+        )
+    else:
+        detail_cp = None
+        detail_cg = None
+    _exiger_meme_produit(
+        cp["id_produit"],
+        id_produit_cg,
+        detail_cp=detail_cp,
+        detail_cg=detail_cg,
+    )
+
+
 def _exiger_meme_produit(
     id_produit_cp: int,
     id_produit_cg: int,
+    *,
+    detail_cp: str | None = None,
+    detail_cg: str | None = None,
 ) -> None:
     if id_produit_cp != id_produit_cg:
+        details = _formater_detail_comparaison(
+            detail_cp or f"id_produit={id_produit_cp}",
+            detail_cg or f"id_produit={id_produit_cg}",
+        )
         raise CGIncoherente(
             "Cette CG appartient à un autre assureur ou à un autre produit "
             "que votre contrat. Un rapport établi avec une mauvaise CG "
-            "serait faux : elle est refusée."
+            f"serait faux : elle est refusée {details}."
         )
 
 

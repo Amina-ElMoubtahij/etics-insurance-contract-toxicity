@@ -20,6 +20,7 @@ RÈGLES STRICTES
 - Si reference est absente, retourne null.
 - Si numero_version est absent, retourne null.
 - assureur et produit doivent être renseignés uniquement s'ils sont clairement identifiables.
+- Le champ `produit` doit contenir uniquement le nom commercial du produit (ex. `Assur'Auto`, `Complémentaire Santé Famille`) et ne doit jamais inclure les mots « Conditions Générales », « Notice d'information » ou « Contrat ».
 - Ignore les données personnelles des assurés et des clients.
 - Distingue la référence du contrat du numéro de version du document.
 - Respecte exactement les noms et références présents dans le texte.

@@ -5,10 +5,7 @@ import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer,
 import { getAnalytics } from '../api/client.js';
 import { ErrorBanner } from './ErrorBanner.jsx';
 import { PageHeader } from './PageHeader.jsx';
-import { Badge } from './Badge.jsx';
 
-const insurers = ['Tous', 'AXA', 'Allianz', 'Generali', 'MAIF'];
-const products = ['Tous', 'Habitation', 'Auto', 'Santé', 'Vie'];
 const criteriaOrder = ['T01', 'T02', 'T03', 'T04', 'T05', 'T06'];
 const criteriaLabels = { T01: 'Transparence', T02: 'Équité', T03: 'Abusif', T04: 'Vulnérabilité', T05: 'Données', T06: 'Discrimination' };
 const chartColors = ['#330072', '#8C0DCE', '#EC5F0A', '#F3B33E', '#766D7C', '#BBA3CC'];
@@ -34,7 +31,7 @@ export function DashboardBI({ cpId }) {
     let active = true;
     setIsLoading(true);
     setError('');
-    getAnalytics().then(result => {
+    getAnalytics({ assureur, produit }).then(result => {
       if (!active) return;
       setAnalytics(result);
       setIsLoading(false);
@@ -45,15 +42,28 @@ export function DashboardBI({ cpId }) {
       setIsLoading(false);
     });
     return () => { active = false; };
-  }, [reload]);
+  }, [reload, assureur, produit]);
+
+  const insurers = useMemo(() => {
+    const fromApi = Array.isArray(analytics?.assureurs_disponibles) ? analytics.assureurs_disponibles : [];
+    const fromRows = rowsFor(analytics, 'clauses_par_assureur').map(r => r.assureur).filter(Boolean);
+    return ['Tous', ...new Set([...fromApi, ...fromRows])];
+  }, [analytics]);
+
+  const products = useMemo(() => {
+    const fromApi = Array.isArray(analytics?.produits_disponibles) ? analytics.produits_disponibles : [];
+    const fromRows = rowsFor(analytics, 'clauses_par_assureur').map(r => r.produit).filter(Boolean);
+    return ['Tous', ...new Set([...fromApi, ...fromRows])];
+  }, [analytics]);
 
   const chartData = useMemo(() => {
     if (!analytics) return { insurers: [], criteria: [], themes: [], invalid: false };
-    const matches = row => (assureur === 'Tous' || row.assureur === assureur)
-      && (produit === 'Tous' || row.produit === produit || row.theme === produit);
-    const insurerRows = rowsFor(analytics, 'clauses_par_assureur').filter(matches);
-    const criterionRows = rowsFor(analytics, 'signaux_par_critere').filter(matches);
-    const themeRows = rowsFor(analytics, 'anomalies_par_theme').filter(matches);
+    const matchesInsurerRow = row => (assureur === 'Tous' || !row.assureur || row.assureur === assureur)
+      && (produit === 'Tous' || !row.produit || row.produit === produit || row.theme === produit);
+
+    const insurerRows = rowsFor(analytics, 'clauses_par_assureur').filter(matchesInsurerRow);
+    const criterionRows = rowsFor(analytics, 'signaux_par_critere').filter(matchesInsurerRow);
+    const themeRows = rowsFor(analytics, 'anomalies_par_theme').filter(matchesInsurerRow);
     let invalid = false;
 
     const insurerMap = new Map();
@@ -91,19 +101,19 @@ export function DashboardBI({ cpId }) {
   const demoMode = analytics?.mode === 'demo';
   const hasRows = chartData.insurers.length || chartData.criteria.length || chartData.themes.length;
   return <div className="fade mx-auto max-w-[1400px]">
-    <PageHeader eyebrow="Pilotage · Data Mart" title="Les signaux, à l’échelle." description={cpId ? `Vue agrégée disponible · dossier courant ${cpId}` : 'Explorez les agrégats disponibles par assureur, critère de toxicité et produit.'}>
+    <PageHeader eyebrow="Pilotage · Oracle Analytics" title="Les signaux, à l’échelle." description={cpId ? `Vue agrégée Oracle · dossier courant #${cpId}` : 'Indicateurs calculés en SQL sur Oracle (sql/analytics/).'}>
       <button type="button" onClick={() => setReload(value => value + 1)} disabled={isLoading} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-line bg-white px-3.5 py-2 text-[11px] font-bold text-brand transition hover:bg-brand-soft disabled:cursor-wait disabled:opacity-50"><RefreshCw size={14} className={isLoading ? 'animate-spin' : ''}/>Actualiser</button>
     </PageHeader>
 
     <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-white px-4 py-3"><div className="flex items-center gap-2 text-xs font-bold text-ink"><SlidersHorizontal size={15} className="text-primary"/>Filtrer les données</div><div className="flex w-full flex-wrap gap-2 sm:w-auto"><label className="flex flex-1 items-center gap-2 text-[10px] font-semibold text-muted sm:flex-none">Assureur<select value={assureur} onChange={event => setAssureur(event.target.value)} className="h-9 min-w-28 rounded-lg border border-line bg-surface-warm px-2.5 text-[11px] text-ink outline-none focus:border-primary">{insurers.map(value => <option key={value}>{value}</option>)}</select></label><label className="flex flex-1 items-center gap-2 text-[10px] font-semibold text-muted sm:flex-none">Produit<select value={produit} onChange={event => setProduit(event.target.value)} className="h-9 min-w-32 rounded-lg border border-line bg-surface-warm px-2.5 text-[11px] text-ink outline-none focus:border-primary">{products.map(value => <option key={value}>{value}</option>)}</select></label></div></div>
     {demoMode && <div className="mb-5 flex items-start gap-3 rounded-xl border border-warning-line bg-warning-soft px-4 py-3 text-warning"><Database size={16} className="mt-0.5 shrink-0"/><p className="text-[10px] leading-5"><strong>Données de démonstration.</strong> Les graphiques reflètent le jeu statique retourné par l’API, pas les contrats réellement déposés.</p></div>}
     {error && <ErrorBanner message={error} className="mb-5"/>}
-    {isLoading ? <div className="glass flex min-h-64 items-center justify-center gap-3 rounded-2xl" role="status"><span className="h-5 w-5 animate-spin rounded-full border-2 border-primary/20 border-t-primary"/><span className="text-xs font-medium text-muted">Chargement des agrégats…</span></div> : chartData.invalid ? <div className="glass rounded-2xl p-8 text-center text-xs text-muted">Le format des statistiques reçues est incomplet; les graphiques ne sont pas calculés.</div> : !hasRows ? <div className="glass rounded-2xl p-8 text-center"><Activity size={22} className="mx-auto text-muted"/><h2 className="mt-3 text-sm font-bold text-ink">Aucune donnée analytique disponible</h2><p className="mt-1 text-xs text-muted">L’API n’a renvoyé aucun agrégat pour les filtres sélectionnés.</p></div> : <>
-      <div className="mb-4 grid gap-3 sm:grid-cols-3"><SummaryMetric label="Clauses prioritaires" value={chartData.insurers.reduce((sum, row) => sum + row.prioritaires, 0)} tone="warning"/><SummaryMetric label="Clauses évaluées" value={chartData.insurers.reduce((sum, row) => sum + row.total, 0)} tone="brand"/><SummaryMetric label="Signaux positifs T01–T06" value={chartData.criteria.reduce((sum, row) => sum + row.oui, 0)} tone="primary"/></div>
+    {isLoading ? <div className="glass flex min-h-64 items-center justify-center gap-3 rounded-2xl" role="status"><span className="h-5 w-5 animate-spin rounded-full border-2 border-primary/20 border-t-primary"/><span className="text-xs font-medium text-muted">Chargement des agrégats…</span></div> : chartData.invalid ? <div className="glass rounded-2xl p-8 text-center text-xs text-muted">Le format des statistiques reçues est incomplet; les graphiques ne sont pas calculés.</div> : !hasRows ? <div className="glass rounded-2xl p-8 text-center"><Activity size={22} className="mx-auto text-muted"/><h2 className="mt-3 text-sm font-bold text-ink">Aucune donnée analytique disponible</h2><p className="mt-1 text-xs text-muted">Aucune clause analysée en base Oracle pour les filtres sélectionnés.</p></div> : <>
+      <div className="mb-4 grid gap-3 sm:grid-cols-3"><SummaryMetric label="Clauses prioritaires" value={chartData.insurers.reduce((sum, row) => sum + row.prioritaires, 0)} tone="warning"/><SummaryMetric label="Clauses analysées" value={chartData.insurers.reduce((sum, row) => sum + row.total, 0)} tone="brand"/><SummaryMetric label="Signaux positifs T01–T06" value={chartData.criteria.reduce((sum, row) => sum + row.oui, 0)} tone="primary"/></div>
       <div className="grid gap-4 2xl:grid-cols-2">
-        <ChartCard icon={<BarChart3 size={16}/>} title="Clauses prioritaires par assureur" subtitle="Part des clauses prioritaires parmi les clauses évaluées"><div className="h-[260px]"><ResponsiveContainer width="100%" height="100%"><BarChart data={chartData.insurers} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}><CartesianGrid stroke="#E9DFD7" vertical={false}/><XAxis dataKey="assureur" tick={{ fill: '#766D7C', fontSize: 10 }} axisLine={false} tickLine={false}/><YAxis unit="%" tick={{ fill: '#766D7C', fontSize: 10 }} axisLine={false} tickLine={false}/><Tooltip contentStyle={tooltipStyle} formatter={value => [`${value}%`, 'Prioritaires']}/><Bar dataKey="proportion" fill="#8C0DCE" radius={[6,6,0,0]} maxBarSize={42} isAnimationActive={!reduceMotion}/></BarChart></ResponsiveContainer></div></ChartCard>
-        <ChartCard icon={<Activity size={16}/>} title="Signaux par critère T01–T06" subtitle="Nombre de signaux renseignés OUI"><div className="h-[260px]"><ResponsiveContainer width="100%" height="100%"><BarChart data={chartData.criteria} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}><CartesianGrid stroke="#E9DFD7" vertical={false}/><XAxis dataKey="critere" tickFormatter={key => key} interval={0} tick={{ fill: '#766D7C', fontSize: 9 }} axisLine={false} tickLine={false}/><YAxis allowDecimals={false} tick={{ fill: '#766D7C', fontSize: 10 }} axisLine={false} tickLine={false}/><Tooltip contentStyle={tooltipStyle} labelFormatter={key => `${key} · ${criteriaLabels[key] ?? ''}`}/><Bar dataKey="oui" name="Réponses OUI" fill="#330072" radius={[6,6,0,0]} maxBarSize={34} isAnimationActive={!reduceMotion}/></BarChart></ResponsiveContainer></div><div className="mt-2 flex flex-wrap gap-1.5">{criteriaOrder.map(code=><span key={code} className="rounded-md bg-brand-soft px-2 py-1 text-[9px] text-brand">{code} · {criteriaLabels[code]}</span>)}</div></ChartCard>
-        <ChartCard icon={<PieIcon size={16}/>} title="Anomalies par thème" subtitle="Répartition par produit d’assurance"><div className="flex min-h-[260px] flex-wrap items-center justify-center gap-4"><div className="h-[230px] w-[230px] max-w-full"><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={chartData.themes} dataKey="anomalies" nameKey="theme" innerRadius={62} outerRadius={94} paddingAngle={3} stroke="#fff" strokeWidth={3} isAnimationActive={!reduceMotion}>{chartData.themes.map((entry,index)=><Cell key={entry.theme} fill={chartColors[index % chartColors.length]}/>)}</Pie><Tooltip contentStyle={tooltipStyle}/></PieChart></ResponsiveContainer></div><div className="min-w-[160px] space-y-3">{chartData.themes.map((entry,index)=><div key={entry.theme} className="flex items-center gap-2 text-[11px] text-muted"><span className="h-2.5 w-2.5 rounded-full" style={{background:chartColors[index % chartColors.length]}}/>{entry.theme}<strong className="ml-auto pl-4 text-ink">{entry.anomalies}</strong></div>)}</div></div></ChartCard>
+        <ChartCard icon={<BarChart3 size={16}/>} title="Clauses prioritaires par assureur" subtitle="Part des clauses prioritaires parmi les clauses analysées"><div className="h-[260px]"><ResponsiveContainer width="100%" height="100%"><BarChart data={chartData.insurers} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}><CartesianGrid stroke="#E9DFD7" vertical={false}/><XAxis dataKey="assureur" tick={{ fill: '#766D7C', fontSize: 10 }} axisLine={false} tickLine={false}/><YAxis unit="%" tick={{ fill: '#766D7C', fontSize: 10 }} axisLine={false} tickLine={false}/><Tooltip contentStyle={tooltipStyle} formatter={value => [`${value}%`, 'Prioritaires']}/><Bar dataKey="proportion" fill="#8C0DCE" radius={[6,6,0,0]} maxBarSize={42} isAnimationActive={!reduceMotion}/></BarChart></ResponsiveContainer></div></ChartCard>
+        <ChartCard icon={<Activity size={16}/>} title="Signaux par critère T01–T06" subtitle="Nombre de réponses OUI sur les dernières analyses"><div className="h-[260px]"><ResponsiveContainer width="100%" height="100%"><BarChart data={chartData.criteria} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}><CartesianGrid stroke="#E9DFD7" vertical={false}/><XAxis dataKey="critere" tickFormatter={key => key} interval={0} tick={{ fill: '#766D7C', fontSize: 9 }} axisLine={false} tickLine={false}/><YAxis allowDecimals={false} tick={{ fill: '#766D7C', fontSize: 10 }} axisLine={false} tickLine={false}/><Tooltip contentStyle={tooltipStyle} labelFormatter={key => `${key} · ${criteriaLabels[key] ?? ''}`}/><Bar dataKey="oui" name="Réponses OUI" fill="#330072" radius={[6,6,0,0]} maxBarSize={34} isAnimationActive={!reduceMotion}/></BarChart></ResponsiveContainer></div><div className="mt-2 flex flex-wrap gap-1.5">{criteriaOrder.map(code=><span key={code} className="rounded-md bg-brand-soft px-2 py-1 text-[9px] text-brand">{code} · {criteriaLabels[code]}</span>)}</div></ChartCard>
+        <ChartCard icon={<PieIcon size={16}/>} title="Clauses prioritaires par thème" subtitle="Répartition par thème contractuel"><div className="flex min-h-[260px] flex-wrap items-center justify-center gap-4"><div className="h-[230px] w-[230px] max-w-full"><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={chartData.themes} dataKey="anomalies" nameKey="theme" innerRadius={62} outerRadius={94} paddingAngle={3} stroke="#fff" strokeWidth={3} isAnimationActive={!reduceMotion}>{chartData.themes.map((entry,index)=><Cell key={entry.theme} fill={chartColors[index % chartColors.length]}/>)}</Pie><Tooltip contentStyle={tooltipStyle}/></PieChart></ResponsiveContainer></div><div className="min-w-[160px] space-y-3">{chartData.themes.map((entry,index)=><div key={entry.theme} className="flex items-center gap-2 text-[11px] text-muted"><span className="h-2.5 w-2.5 rounded-full" style={{background:chartColors[index % chartColors.length]}}/>{entry.theme}<strong className="ml-auto pl-4 text-ink">{entry.anomalies}</strong></div>)}</div></div></ChartCard>
       </div>
     </>}
   </div>;

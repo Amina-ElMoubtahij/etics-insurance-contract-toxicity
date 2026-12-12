@@ -1,14 +1,7 @@
 """
-Lit le .env et expose les réglages (Oracle, LLM, dossiers).
+Lit le .env et expose les réglages (Oracle, LLM, dossiers, mode d'exécution).
 
 Responsable : Youssef · Tâche 2 (board Trello)
-
-À écrire :
-- Classe Settings (dataclass frozen) : oracle_user, oracle_password, oracle_dsn, llm_model, llm_api_key, dossiers
-- Objet unique `settings` importé par tous les modules
-- Recopier depuis le guide de setup, étape 4
-
-Fichier squelette : rien n'est encore implémenté ici.
 """
 
 import os
@@ -29,6 +22,7 @@ class Settings:
     llm_model: str = os.getenv("LLM_MODEL", "")
     llm_api_key: str = os.getenv("NVIDIA_API_KEY", "")
     llm_base_url: str = os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")
+    demo_mode: bool = os.getenv("DEMO_MODE", "false").strip().lower() in {"1", "true", "yes", "on"}
     raw_pdf_dir: Path = ROOT / os.getenv("RAW_PDF_DIR", "data/raw/pdf")
     staging_text_dir: Path = ROOT / os.getenv("STAGING_TEXT_DIR", "data/staging/text")
     upload_dir: Path = ROOT / os.getenv("UPLOAD_DIR", "data/uploads")

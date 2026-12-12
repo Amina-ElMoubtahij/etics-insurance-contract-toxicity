@@ -13,6 +13,7 @@ data/staging/text/*
 data/uploads/*
 data/chroma/
 !data/**/.gitkeep
+docs/soutenance/
 
 # Frontend
 node_modules/

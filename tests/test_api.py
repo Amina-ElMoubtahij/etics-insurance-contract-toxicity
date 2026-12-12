@@ -43,7 +43,10 @@ def test_cp_endpoint_rejects_non_pdf_upload():
     assert response.json()["detail"] == "Le fichier doit être un PDF"
 
 
-def test_demo_cp_and_cg_flow_returns_report_without_external_services():
+def test_demo_cp_and_cg_flow_returns_report_without_external_services(monkeypatch):
+    from src.api import main as api_main
+
+    monkeypatch.setattr(api_main, "DEMO_MODE", True)
     response = client.post(
         "/api/v1/cp",
         files={"file": ("axa_habitation.pdf", b"%PDF-1.7\ncontent", "application/pdf")},
@@ -79,7 +82,42 @@ def test_demo_cp_and_cg_flow_returns_report_without_external_services():
     assert chat.status_code == 200
     assert chat.json()["citations"][0]["page"] == 18
 
+    rapports = client.get("/api/v1/rapports")
+    assert rapports.status_code == 200
+    items = rapports.json()
+    assert isinstance(items, list) and any(item["id_rapport"] == report_id for item in items)
+    expected_keys = {
+        "id_rapport", "cp_id", "cg_id", "assureur", "produit",
+        "reference_cg", "niveau_risque_global", "date_generation",
+        "nb_clauses_prioritaires",
+    }
+    matched = next(item for item in items if item["id_rapport"] == report_id)
+    assert expected_keys <= set(matched.keys())
+    assert matched["assureur"] == "AXA"
+    assert matched["nb_clauses_prioritaires"] == 2
 
-def test_cg_route_accepts_json_and_rejects_unknown_cp():
+
+def test_cg_route_accepts_json_and_rejects_unknown_cp(monkeypatch):
+    from src.api import main as api_main
+
+    monkeypatch.setattr(api_main, "DEMO_MODE", True)
     response = client.post("/api/v1/cp/CP-unknown/cg", json={"cg_id": "CG-1"})
     assert response.status_code == 404
+
+
+def test_rapports_list_endpoint_real_oracle(monkeypatch):
+    from src.api import main as api_main
+
+    monkeypatch.setattr(api_main, "DEMO_MODE", False)
+    response = client.get("/api/v1/rapports")
+    assert response.status_code == 200
+    items = response.json()
+    assert isinstance(items, list)
+    required_keys = {
+        "id_rapport", "cp_id", "cg_id", "assureur", "produit",
+        "reference_cg", "niveau_risque_global", "date_generation",
+        "nb_clauses_prioritaires",
+    }
+    for item in items:
+        assert required_keys <= set(item.keys())
+        assert isinstance(item["nb_clauses_prioritaires"], int)

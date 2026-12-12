@@ -1,5 +1,9 @@
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/$/, '');
-const REQUEST_TIMEOUT_MS = 15000;
+const API_BASE_URL = (
+  import.meta.env.VITE_API_URL
+  || import.meta.env.VITE_API_BASE_URL
+  || 'http://localhost:8000'
+).replace(/\/$/, '');
+const REQUEST_TIMEOUT_MS = 180000;
 
 export class ApiError extends Error {
   constructor(message, status = null) {
@@ -26,7 +30,7 @@ async function request(path, options = {}) {
     response = await fetch(`${API_BASE_URL}${path}`, { ...options, signal: controller.signal });
   } catch (error) {
     if (error?.name === 'AbortError') {
-      throw new ApiError(`L’API ETICS (${API_BASE_URL}) n’a pas répondu après ${REQUEST_TIMEOUT_MS / 1000} secondes. Vérifiez que FastAPI est démarré.`);
+      throw new ApiError(`L’API ETICS (${API_BASE_URL}) n’a pas répondu après ${REQUEST_TIMEOUT_MS / 1000} secondes.`);
     }
     const detail = error instanceof Error ? ` Détail navigateur : ${error.message}.` : '';
     throw new ApiError(`Impossible de joindre l’API ETICS (${API_BASE_URL}). Vérifiez que FastAPI est démarré et que CORS autorise cette origine.${detail}`);
@@ -59,6 +63,17 @@ export function associateCg(cpId, cgId) {
   });
 }
 
+export function uploadCgPdf(cpId, file, { reference_attendue = null, version_attendue = null } = {}) {
+  const form = new FormData();
+  form.append('file', file);
+  if (reference_attendue) form.append('reference_attendue', reference_attendue);
+  if (version_attendue) form.append('version_attendue', version_attendue);
+  return request(`/api/v1/cp/${encodeURIComponent(cpId)}/cg`, {
+    method: 'POST',
+    body: form,
+  });
+}
+
 export async function getReport(reportId) {
   const report = await request(`/api/v1/rapport/${encodeURIComponent(reportId)}`);
   const valid = report && Number.isFinite(report.score_moyen_clauses)
@@ -71,14 +86,25 @@ export async function getReport(reportId) {
   return report;
 }
 
-export function getAnalytics() {
-  return request('/api/v1/stats/analytics');
+export function getReports(limit = 50) {
+  return request(`/api/v1/rapports?limit=${encodeURIComponent(limit)}`);
 }
 
-export function sendChatQuestion(cpId, question) {
+export function getAnalytics({ assureur = null, produit = null } = {}) {
+  const params = new URLSearchParams();
+  if (assureur && assureur !== 'Tous') params.set('assureur', assureur);
+  if (produit && produit !== 'Tous') params.set('produit', produit);
+  const qs = params.toString();
+  return request(`/api/v1/stats/analytics${qs ? `?${qs}` : ''}`);
+}
+
+export function sendChatQuestion(cpId, question, rapportId = null) {
+  const payload = { question };
+  if (rapportId != null) payload.id_rapport = Number.isFinite(Number(rapportId)) ? Number(rapportId) : rapportId;
+  if (cpId != null) payload.cp_id = cpId;
   return request('/api/v1/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ cp_id: cpId, question }),
+    body: JSON.stringify(payload),
   });
 }

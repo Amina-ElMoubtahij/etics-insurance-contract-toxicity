@@ -1,4 +1,4 @@
-﻿
+
 import csv
 import json
 import re
@@ -9,8 +9,7 @@ from pathlib import Path
 RACINE_PROJET = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE_PROJET))
 
-import pdfplumber
-
+from src.ingestion.ingest import ingest_pdf
 from src.structuration.schemas import StructureExtracted
 from src.structuration.validator import validate_structure
 
@@ -94,14 +93,10 @@ def normaliser(texte):
 # ============================================================
 
 def lire_pdf(chemin):
-    pages = []
-
-    with pdfplumber.open(chemin) as pdf:
-        for numero, page in enumerate(pdf.pages, 1):
-            contenu = page.extract_text() or ""
-            pages.append(f"[[PAGE {numero}]]\n{contenu}")
-
-    return "\n".join(pages), len(pages)
+    res = ingest_pdf(chemin)
+    texte = res["texte"]
+    pages = re.findall(r"\[\[PAGE\s+(\d+)\]\]", texte)
+    return texte, len(pages)
 
 
 # ============================================================

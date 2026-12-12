@@ -180,3 +180,139 @@ def test_cg_autre_assureur_refusee(env):
     env.m['insert_clause'].assert_not_called()
     env.m['analyze_pending'].assert_not_called()
     env.m['create_rapport'].assert_not_called()
+
+
+def _preparer_env_horizon(env, monkeypatch, *, cg_assureur, cg_produit, cg_reference='CG-SANTE-2025-V1'):
+    """Configure un scénario CP/CG Horizon Santé avec get_produit simulé."""
+    produits = {
+        103: {
+            'id_produit': 103,
+            'nom_produit': 'Complémentaire Santé Famille',
+            'famille': 'sante',
+            'id_assureur': 10,
+            'nom_assureur': 'Horizon Santé Assurance',
+        }
+    }
+    monkeypatch.setattr(
+        w.assureur_repository,
+        'get_or_create_assureur',
+        lambda c, name: 10 if 'Horizon' in name else 20,
+    )
+    prod_mock = Mock(side_effect=lambda c, insurer, name: 103 if insurer == 10 else 203)
+    monkeypatch.setattr(w.produit_repository, 'get_or_create_produit', prod_mock)
+    monkeypatch.setattr(
+        w.produit_repository,
+        'get_produit',
+        lambda c, pid: produits.get(pid),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        w.extractor,
+        'extract_cp',
+        lambda texte: CPExtracted(
+            assureur='Horizon Santé Assurance',
+            produit='Complémentaire Santé Famille',
+            reference_cg='CG-SANTE-2025-V1',
+            version_cg='1.0',
+            garanties=['Hospitalisation'],
+        ),
+    )
+    monkeypatch.setattr(
+        w.extractor,
+        'extract_cg_identity',
+        lambda texte: CGIdentityExtracted(
+            assureur=cg_assureur,
+            produit=cg_produit,
+            reference=cg_reference,
+            numero_version='1.0',
+        ),
+    )
+    return prod_mock
+
+
+def test_cg_produit_variante_generique_acceptee_sans_doublon(env, monkeypatch):
+    prod_mock = _preparer_env_horizon(
+        env,
+        monkeypatch,
+        cg_assureur='Horizon Santé Assurance',
+        cg_produit='Conditions Générales Santé Famille',
+        cg_reference='CG-SANTE-2025-V1',
+    )
+    cp = w.process_cp('cp.pdf')
+    assert prod_mock.call_count == 1
+
+    result = w.attach_cg(
+        cp.id_version_cp,
+        'cg_sante.pdf',
+        reference_attendue='CG-SANTE-2025-V1',
+        version_attendue='1.0',
+    )
+    assert result.statut == 'rapport'
+    assert env.versions[result.id_version_cg]['id_produit'] == 103
+    assert prod_mock.call_count == 1
+    assert env.links[cp.id_version_cp] == result.id_version_cg
+
+
+def test_cg_reference_exacte_meme_assureur_acceptee_et_rattachee_au_produit_cp(env, monkeypatch):
+    prod_mock = _preparer_env_horizon(
+        env,
+        monkeypatch,
+        cg_assureur='Horizon Santé Assurance SA',
+        cg_produit='Gamme Protection Médicale',
+        cg_reference='CG-SANTE-2025-V1',
+    )
+    cp = w.process_cp('cp.pdf')
+    result = w.attach_cg(
+        cp.id_version_cp,
+        'cg_sante_var.pdf',
+        reference_attendue='CG-SANTE-2025-V1',
+        version_attendue='1.0',
+    )
+    assert result.statut == 'rapport'
+    assert env.versions[result.id_version_cg]['id_produit'] == 103
+    assert prod_mock.call_count == 1
+
+
+def test_cg_autre_branche_meme_assureur_refusee_avec_details(env, monkeypatch):
+    _preparer_env_horizon(
+        env,
+        monkeypatch,
+        cg_assureur='Horizon Santé Assurance',
+        cg_produit='Assurance Auto',
+        cg_reference=None,
+    )
+    cp = w.process_cp('cp.pdf')
+    with pytest.raises(w.CGIncoherente) as exc_info:
+        w.attach_cg(
+            cp.id_version_cp,
+            'cg_auto.pdf',
+            reference_attendue='CG-SANTE-2025-V1',
+            version_attendue='1.0',
+        )
+    msg = str(exc_info.value)
+    assert 'Horizon Santé Assurance' in msg
+    assert 'Complémentaire Santé Famille' in msg
+    assert 'Assurance Auto' in msg
+    assert not env.links
+
+
+def test_cg_autre_assureur_refusee_meme_avec_reference_identique(env, monkeypatch):
+    _preparer_env_horizon(
+        env,
+        monkeypatch,
+        cg_assureur='Autre Assureur',
+        cg_produit='Complémentaire Santé Famille',
+        cg_reference='CG-SANTE-2025-V1',
+    )
+    cp = w.process_cp('cp.pdf')
+    with pytest.raises(w.CGIncoherente) as exc_info:
+        w.attach_cg(
+            cp.id_version_cp,
+            'cg_autre.pdf',
+            reference_attendue='CG-SANTE-2025-V1',
+            version_attendue='1.0',
+        )
+    msg = str(exc_info.value)
+    assert 'Horizon Santé Assurance' in msg
+    assert 'Autre Assureur' in msg
+    assert not env.links

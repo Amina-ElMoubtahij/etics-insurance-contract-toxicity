@@ -99,3 +99,99 @@ def get_dernier_rapport(conn, id_version_cp: int) -> dict | None:
     )
     rapport["clauses"] = fetch_all(cur)
     return rapport
+
+
+def get_rapport_by_id(conn, id_rapport: int) -> dict | None:
+    """Lit un rapport complet par son identifiant, avec métadonnées CG et évaluations T01–T06."""
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT r.id_rapport, r.date_rapport, r.niveau_risque, r.synthese, r.limites, "
+        "       r.id_version_cp, r.id_version_cg, "
+        "       a.nom_assureur AS assureur, p.nom_produit AS produit, "
+        "       d_cg.reference AS reference_cg, v_cg.numero_version AS version_cg "
+        "FROM RAPPORT r "
+        "JOIN DOCUMENT_VERSION v_cg ON v_cg.id_version = r.id_version_cg "
+        "JOIN DOCUMENT d_cg ON d_cg.id_document = v_cg.id_document "
+        "JOIN PRODUIT p ON p.id_produit = d_cg.id_produit "
+        "JOIN ASSUREUR a ON a.id_assureur = p.id_assureur "
+        "WHERE r.id_rapport = :r",
+        r=id_rapport,
+    )
+    rows = fetch_all(cur)
+    if not rows:
+        return None
+    rapport = rows[0]
+
+    cur.execute(
+        "SELECT se.id_clause, se.statut, se.motif, "
+        "       c.reference, c.texte, c.theme, s.titre AS titre_section, "
+        "       s.page_debut, s.page_fin, "
+        "       sc.score_recalcule AS score, sc.sujet_sensible "
+        "FROM SELECTIONNER se "
+        "JOIN CLAUSE c ON c.id_clause = se.id_clause "
+        "JOIN SECTION s ON s.id_section = c.id_section "
+        "LEFT JOIN V_SCORE_CLAUSE sc ON sc.id_clause = se.id_clause "
+        "WHERE se.id_rapport = :r "
+        "ORDER BY sc.score_recalcule DESC NULLS LAST, s.page_debut NULLS LAST, c.ordre",
+        r=id_rapport,
+    )
+    clauses = fetch_all(cur)
+
+    cur.execute(
+        "SELECT da.id_clause, cr.code, e.resultat, e.justification "
+        "FROM SELECTIONNER se "
+        "JOIN V_DERNIERE_ANALYSE da ON da.id_clause = se.id_clause "
+        "JOIN EVALUER e ON e.id_analyse = da.id_analyse "
+        "JOIN CRITERE cr ON cr.id_critere = e.id_critere "
+        "WHERE se.id_rapport = :r "
+        "ORDER BY da.id_clause, cr.code",
+        r=id_rapport,
+    )
+    evals_by_clause: dict[int, list[dict]] = {}
+    for row in fetch_all(cur):
+        evals_by_clause.setdefault(row["id_clause"], []).append(
+            {
+                "code": row["code"],
+                "resultat": row["resultat"],
+                "justification": row["justification"],
+            }
+        )
+
+    for clause in clauses:
+        clause["evaluations"] = evals_by_clause.get(clause["id_clause"], [])
+
+    rapport["clauses"] = clauses
+    return rapport
+
+
+def list_rapports(conn, limit: int = 50) -> list[dict]:
+    """Retourne l'historique des rapports enregistrés dans Oracle, du plus récent au plus ancien."""
+    lim = max(1, min(int(limit), 200))
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT r.id_rapport, "
+        "       r.id_version_cp AS cp_id, "
+        "       r.id_version_cg AS cg_id, "
+        "       a.nom_assureur AS assureur, "
+        "       p.nom_produit AS produit, "
+        "       d_cg.reference AS reference_cg, "
+        "       v_cg.numero_version AS version_cg, "
+        "       r.niveau_risque AS niveau_risque_global, "
+        "       r.date_rapport AS date_generation, "
+        "       NVL(SUM(CASE WHEN sc.score_recalcule >= 2 OR sc.sujet_sensible = 1 THEN 1 ELSE 0 END), 0) AS nb_clauses_prioritaires, "
+        "       COUNT(se.id_clause) AS nb_clauses_totales "
+        "FROM RAPPORT r "
+        "JOIN DOCUMENT_VERSION v_cg ON v_cg.id_version = r.id_version_cg "
+        "JOIN DOCUMENT d_cg ON d_cg.id_document = v_cg.id_document "
+        "JOIN PRODUIT p ON p.id_produit = d_cg.id_produit "
+        "JOIN ASSUREUR a ON a.id_assureur = p.id_assureur "
+        "LEFT JOIN SELECTIONNER se ON se.id_rapport = r.id_rapport "
+        "LEFT JOIN V_SCORE_CLAUSE sc ON sc.id_clause = se.id_clause "
+        "GROUP BY r.id_rapport, r.id_version_cp, r.id_version_cg, "
+        "         a.nom_assureur, p.nom_produit, d_cg.reference, v_cg.numero_version, "
+        "         r.niveau_risque, r.date_rapport "
+        "ORDER BY r.date_rapport DESC, r.id_rapport DESC "
+        "FETCH FIRST :lim ROWS ONLY",
+        lim=lim,
+    )
+    return fetch_all(cur)

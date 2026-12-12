@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import List, Optional, Sequence
+from typing import Any, List, Optional, Sequence
 
 from pydantic import BaseModel, Field
+
+from src.database import analysis_repository, clause_repository, section_repository
 
 
 class NiveauRisque(str, Enum):
@@ -165,3 +167,123 @@ def calculer_rapport_scoring(
 
 
 generer_rapport_scoring = calculer_rapport_scoring
+
+_CODE_TO_FIELD = {
+    "T01": "T01_transparence",
+    "T02": "T02_equite",
+    "T03": "T03_abusif",
+    "T04": "T04_vulnerabilite",
+    "T05": "T05_donnees",
+    "T06": "T06_discrimination",
+}
+_LEGAL_DISCLAIMER = "Ce rapport est fourni à titre informatif et ne constitue pas un avis juridique."
+
+
+def build_report(
+    conn,
+    id_version_cp: int,
+    id_version_cg: int,
+    selections: Sequence[tuple[int, str, str | None]],
+    *,
+    cg_incertaine: bool = False,
+) -> dict[str, Any]:
+    """Point d'entrée contractuel appelé par `workflow.generate_report`."""
+    clauses_db = {
+        int(c["id_clause"]): c
+        for c in clause_repository.list_clauses(conn, id_version_cg)
+        if c.get("id_clause") is not None
+    }
+    sections_db = {
+        int(s["id_section"]): s
+        for s in section_repository.list_sections(conn, id_version_cg)
+        if s.get("id_section") is not None
+    }
+
+    evaluated: list[ClauseEvaluee] = []
+    missing_analysis_count = 0
+
+    for id_clause, statut, _motif in selections:
+        cid = int(id_clause)
+        clause = clauses_db.get(cid)
+        if clause is None:
+            continue
+
+        section = sections_db.get(clause.get("id_section")) if clause.get("id_section") is not None else None
+        raw_page = clause.get("page_debut") or (section.get("page_debut") if section else None) or 1
+        num_page = max(1, int(raw_page))
+
+        texte = clause.get("texte") or ""
+        if hasattr(texte, "read"):
+            texte = texte.read()
+
+        analyse = analysis_repository.get_derniere_analyse(conn, cid)
+        eval_kwargs: dict[str, bool] = {}
+        justifications: list[str] = []
+        v_score: Optional[int] = None
+
+        if analyse is None:
+            missing_analysis_count += 1
+        else:
+            v_score = analyse.get("score")
+            evals = analyse.get("evaluations") or {}
+            for code, field_name in _CODE_TO_FIELD.items():
+                entry = evals.get(code) or {}
+                is_oui = str(entry.get("resultat", "")).upper() == "OUI"
+                eval_kwargs[field_name] = is_oui
+                if is_oui:
+                    justif = (entry.get("justification") or "").strip()
+                    if justif:
+                        justifications.append(f"{code} : {justif}")
+
+        justification_texte = (
+            " ; ".join(justifications)
+            if justifications
+            else ("Aucun signal de toxicité relevé sur T01–T06." if analyse is not None else "Analyse de toxicité absente pour cette clause.")
+        )
+
+        evaluated.append(
+            ClauseEvaluee(
+                id_clause=str(clause.get("reference") or cid),
+                categorie=str(clause.get("theme") or "autre"),
+                texte_extrait=str(texte).strip() or "Texte non renseigné.",
+                num_page=num_page,
+                evaluation=EvaluationToxicite(**eval_kwargs),
+                justification=justification_texte,
+                est_potentiellement_applicable=(statut == "POTENTIELLEMENT_APPLICABLE"),
+                v_score_clause=v_score,
+            )
+        )
+
+    missing_info: list[str] = []
+    if missing_analysis_count:
+        missing_info.append(
+            f"{missing_analysis_count} clause(s) sélectionnée(s) ne disposent pas encore d'analyse T01–T06"
+        )
+
+    rapport = calculer_rapport_scoring(
+        evaluated,
+        version_cg_incertaine=cg_incertaine,
+        informations_manquantes=missing_info,
+    )
+
+    limites_liste = list(rapport.limites)
+    if _LEGAL_DISCLAIMER not in limites_liste:
+        limites_liste.append(_LEGAL_DISCLAIMER)
+
+    synthese = (
+        f"Analyse de {rapport.nb_clauses_totales} clause(s) applicable(s) : "
+        f"{rapport.nb_clauses_prioritaires} clause(s) prioritaire(s) identifiée(s) "
+        f"({rapport.pourcentage_prioritaires:.2f} %), score moyen {rapport.score_moyen_clauses:.2f}/6. "
+        f"Niveau de risque global : {rapport.niveau_risque_global.value}."
+    )
+
+    return {
+        "niveau_risque": rapport.niveau_risque_global.value,
+        "synthese": synthese,
+        "limites": "\n".join(limites_liste),
+        "score_moyen_clauses": rapport.score_moyen_clauses,
+        "nb_clauses_totales": rapport.nb_clauses_totales,
+        "nb_clauses_prioritaires": rapport.nb_clauses_prioritaires,
+        "pourcentage_prioritaires": rapport.pourcentage_prioritaires,
+        "limites_liste": limites_liste,
+    }

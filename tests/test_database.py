@@ -223,7 +223,7 @@ def test_garantie_type_invalide(conn):
         insert_garantie(conn, _cp_seed(conn), "Bris de glace", "BONUS")
         
 from src.database.analysis_repository import CODES, get_derniere_analyse, save_analyse
-from src.database.rapport_repository import create_rapport, get_dernier_rapport
+from src.database.rapport_repository import create_rapport, get_dernier_rapport, get_rapport_by_id
 
 
 def _clause(conn, reference: str) -> int:
@@ -312,6 +312,13 @@ def test_dernier_rapport_et_cp_sans_rapport(conn):
 
     nouveau_cp = create_version(conn, _produit_sanlam(conn), "CP", "9" * 64)
     assert get_dernier_rapport(conn, nouveau_cp) is None
+    assert get_rapport_by_id(conn, 999999) is None
+
+    by_id = get_rapport_by_id(conn, id_2)
+    assert by_id is not None
+    assert by_id["id_rapport"] == id_2
+    assert by_id["assureur"] == "Sanlam Maroc"
+    assert by_id["produit"] == "Assur’Auto"
 
 
 def test_rapport_invalide(conn):

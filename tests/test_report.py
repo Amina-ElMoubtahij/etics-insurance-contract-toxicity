@@ -6,10 +6,12 @@ from src.report.matching import (
     StatutPertinence,
     selectionner_clauses_pertinentes,
 )
+from src.report import scoring
 from src.report.scoring import (
     ClauseEvaluee,
     EvaluationToxicite,
     NiveauRisque,
+    build_report,
     calculer_rapport_scoring,
 )
 
@@ -265,3 +267,66 @@ def test_limitations_disclose_version_and_missing_information():
 
     assert any("version" in limit.lower() for limit in report.limites)
     assert any("date d’effet" in limit for limit in report.limites)
+
+
+def test_build_report_pont_workflow_et_mentions_legales(monkeypatch):
+    clauses_db = [
+        {"id_clause": 1, "id_section": 10, "reference": "Art. 1", "theme": "obligations", "texte": "Déclaration sous 24h.", "page_debut": 4},
+        {"id_clause": 2, "id_section": 10, "reference": "Art. 2", "theme": "garanties", "texte": "Garantie vol.", "page_debut": 5},
+        {"id_clause": 3, "id_section": 11, "reference": "Art. 3", "theme": "exclusions", "texte": "Exclusion sans analyse.", "page_debut": None},
+    ]
+    sections_db = [
+        {"id_section": 10, "page_debut": 4},
+        {"id_section": 11, "page_debut": 7},
+    ]
+    analyses = {
+        1: {
+            "score": 2,
+            "evaluations": {
+                "T01": {"resultat": "NON", "justification": None},
+                "T02": {"resultat": "OUI", "justification": "Délai très court."},
+                "T03": {"resultat": "OUI", "justification": "Déchéance totale."},
+                "T04": {"resultat": "NON", "justification": None},
+                "T05": {"resultat": "NON", "justification": None},
+                "T06": {"resultat": "NON", "justification": None},
+            },
+        },
+        2: {
+            "score": 1,
+            "evaluations": {
+                "T01": {"resultat": "NON", "justification": None},
+                "T02": {"resultat": "NON", "justification": None},
+                "T03": {"resultat": "NON", "justification": None},
+                "T04": {"resultat": "OUI", "justification": "Accès numérique unique."},
+                "T05": {"resultat": "NON", "justification": None},
+                "T06": {"resultat": "NON", "justification": None},
+            },
+        },
+        3: None,
+    }
+
+    monkeypatch.setattr(scoring.clause_repository, "list_clauses", lambda conn, v: clauses_db)
+    monkeypatch.setattr(scoring.section_repository, "list_sections", lambda conn, v: sections_db)
+    monkeypatch.setattr(scoring.analysis_repository, "get_derniere_analyse", lambda conn, cid: analyses[cid])
+
+    res = build_report(
+        object(),
+        id_version_cp=100,
+        id_version_cg=200,
+        selections=[
+            (1, "APPLICABLE", "Clause générale"),
+            (2, "POTENTIELLEMENT_APPLICABLE", "Zone grise"),
+            (3, "APPLICABLE", "Exclusion"),
+        ],
+        cg_incertaine=True,
+    )
+
+    assert res["niveau_risque"] == "ELEVE"  # 1 prioritaire sur 2 clauses applicables (50 %)
+    assert res["nb_clauses_totales"] == 2
+    assert res["nb_clauses_prioritaires"] == 1
+    assert res["score_moyen_clauses"] == 1.0
+    assert "Analyse de 2 clause(s) applicable(s)" in res["synthese"]
+    assert "ne constitue pas un avis juridique" in res["limites"]
+    assert "incertaine" in res["limites"].lower()
+    assert "1 clause(s) potentiellement applicable(s)" in res["limites"]
+    assert "1 clause(s) sélectionnée(s) ne disposent pas encore d'analyse" in res["limites"]
