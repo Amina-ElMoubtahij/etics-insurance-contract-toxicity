@@ -48,13 +48,13 @@ etics-toxicite-contrats/
 │   │   │   ├── MCD.svg                                   # Image du MCD final.  [Tous]
 │   │   │   └── MCD_mld.html                              # MLD généré par Mocodo.  [Tous]
 │   │   └── architecture.html                             # Référence du projet : plan, parcours, critères, MCD, MLD, arborescence.  [Tous]
-│   ├── maquettes/                                        # Maquettes des écrans (Amina · Tâche 1).
+│   ├── maquettes/                                        # Maquettes des écrans (Driss · Tâche 1).
 │   │   └── .gitkeep                                      # garde le dossier dans Git
 │   ├── contrats_interface.md                             # Ce que chaque module reçoit et renvoie (signatures figées au Jalon 3).  [Tous · Jalon 3]
 │   ├── corpus.md                                         # Inventaire du corpus réel : assureur, produit, référence, version, source.  [Tous · Jalon 1]
 │   └── criteres_annotation.md                            # Fiche d'annotation : quand répondre OUI ou NON à T01…T06.  [Imane · Tâche 1]
 ├── frontend/                                             # Application React.
-│   └── README.md                                         # Application React (Vite) : parcours CP → CG → rapport, dashboard, chat.  [Amina · Tâches 5 et 6]
+│   └── README.md                                         # Application React (Vite) : parcours CP → CG → rapport, dashboard, chat.  [Driss · Tâches 5 et 6]
 ├── scripts/                                              # Scripts ponctuels de mesure.
 │   └── evaluer_structuration.py                          # Mesure la structuration sur le corpus réel.  [Ayoub · Tâche 7]
 ├── sql/                                                  # Toute la structure de la base, versionnée.
@@ -65,7 +65,7 @@ etics-toxicite-contrats/
 │   ├── ddl/                                              # Création des 13 tables et 2 vues.
 │   │   ├── create_analyses.sql                           # ANALYSE_TOXICITE et EVALUER (résultat de chaque critère).  [Youssef · Tâche 3]
 │   │   ├── create_documents.sql                          # DOCUMENT, DOCUMENT_VERSION, RELATION_DOCUMENT, GARANTIE, SECTION, CLAUSE + index.  [Youssef · Tâche 3]
-│   │   ├── create_rapports.sql                           # RAPPORT et SELECTIONNER (clauses retenues + statut).  [Youssef · Tâche 3]
+│   │   ├── create_rapports.sql                            # RAPPORT et SELECTIONNER (clauses retenues + statut).  [Youssef · Tâche 3]
 │   │   ├── create_referentiel.sql                        # Tables ASSUREUR, PRODUIT, CRITERE.  [Youssef · Tâche 3]
 │   │   ├── create_views.sql                              # Vues V_DERNIERE_ANALYSE et V_SCORE_CLAUSE.  [Youssef · Tâche 3]
 │   │   └── drop_all.sql                                  # Supprime vues et tables dans l'ordre inverse (développement).  [Youssef · Tâche 3]
@@ -75,7 +75,7 @@ etics-toxicite-contrats/
 ├── src/                                                  # Code Python, un dossier par module.
 │   ├── api/                                              # FastAPI.
 │   │   ├── __init__.py                                   # package Python
-│   │   └── main.py                                       # FastAPI : seule porte d'entrée du frontend.  [Amina · Tâche 4 (+ Driss · Tâche 6 pour /chat)]
+│   │   └── main.py                                       # FastAPI : seule porte d'entrée du frontend.  [Driss · Tâche 4 (+ Amina · Tâche 6 pour /chat)]
 │   ├── database/                                         # Seul code qui parle à Oracle.
 │   │   ├── __init__.py                                   # package Python
 │   │   ├── analysis_repository.py                        # ANALYSE_TOXICITE + EVALUER : INSERT uniquement.  [Youssef · Tâche 5]
@@ -99,18 +99,18 @@ etics-toxicite-contrats/
 │   │   └── client.py                                     # Client LLM unique partagé par la structuration et la toxicité.  [Ayoub · Tâche 1]
 │   ├── orchestration/                                    # Enchaînement des étapes, LangGraph.
 │   │   ├── __init__.py                                   # package Python
-│   │   ├── graph.py                                      # Graphe LangGraph qui déclenche les étapes (sans transformer la donnée).  [Driss · Tâche 4]
-│   │   ├── watcher.py                                    # Surveille data/raw/pdf/ et lance process_cg (mode corpus).  [Driss · Tâche 4]
-│   │   └── workflow.py                                   # Le parcours : process_cp, attach_cg, process_cg, generate_report.  [Driss · Tâches 1 et 2]
+│   │   ├── graph.py                                      # Graphe LangGraph qui déclenche les étapes (sans transformer la donnée).  [Amina · Tâche 4]
+│   │   ├── watcher.py                                    # Surveille data/raw/pdf/ et lance process_cg (mode corpus).  [Amina · Tâche 4]
+│   │   └── workflow.py                                   # Le parcours : process_cp, attach_cg, process_cg, generate_report.  [Amina · Tâches 1 et 2]
 │   ├── rag/                                              # ChromaDB, retriever, chatbot.
 │   │   ├── __init__.py                                   # package Python
-│   │   ├── chatbot.py                                    # Répond à partir des clauses trouvées, en citant référence et page.  [Driss · Tâche 6]
-│   │   ├── indexer.py                                    # Indexe les clauses (depuis Oracle) dans ChromaDB.  [Driss · Tâche 5]
-│   │   └── retriever.py                                  # Les clauses les plus proches d'une question.  [Driss · Tâche 6]
+│   │   ├── chatbot.py                                    # Répond à partir des clauses trouvées, en citant référence et page.  [Amina · Tâche 6]
+│   │   ├── indexer.py                                    # Indexe les clauses (depuis Oracle) dans ChromaDB.  [Amina · Tâche 5]
+│   │   └── retriever.py                                  # Les clauses les plus proches d'une question.  [Amina · Tâche 6]
 │   ├── report/                                           # Clauses pertinentes, score, limites.
 │   │   ├── __init__.py                                   # package Python
-│   │   ├── matching.py                                   # Clauses pertinentes : APPLICABLE ou POTENTIELLEMENT_APPLICABLE.  [Amina · Tâche 2 (+ Driss · Tâche 7)]
-│   │   └── scoring.py                                    # Score par clause, niveau de risque, section limites, synthèse.  [Amina · Tâche 3]
+│   │   ├── matching.py                                   # Clauses pertinentes : APPLICABLE ou POTENTIELLEMENT_APPLICABLE.  [Driss · Tâche 2 (+ Amina · Tâche 7)]
+│   │   └── scoring.py                                    # Score par clause, niveau de risque, section limites, synthèse.  [Driss · Tâche 3]
 │   ├── structuration/                                    # LLM : classer, extraire le CP, découper la CG.
 │   │   ├── prompts/                                      # Prompts versionnés.
 │   │   │   ├── classification_document_v1.txt            # Prompt de classification du type de document.  [Ayoub · Tâche 3]
@@ -138,11 +138,11 @@ etics-toxicite-contrats/
 │   ├── test_database.py                                  # Tests des repositories contre la base locale.  [Youssef · Tâche 5]
 │   ├── test_ingestion.py                                 # Tests du nettoyage, des pages et du hash.  [Youssef · Tâche 6]
 │   ├── test_llm.py                                       # Test de robustesse du client LLM : 10 appels consécutifs avec sortie JSON validée par Pydantic.  [Ayoub · Tâche 1]
-│   ├── test_rag.py                                       # Tests de l'indexation et de la recherche.  [Driss · Tâche 5]
-│   ├── test_report.py                                    # Tests du rapprochement et du score.  [Amina · Tâches 2 et 3]
+│   ├── test_rag.py                                       # Tests de l'indexation et de la recherche.  [Amina · Tâche 5]
+│   ├── test_report.py                                    # Tests du rapprochement et du score.  [Driss · Tâches 2 et 3]
 │   ├── test_structuration.py                             # Tests des schémas et des contrôles factuels.  [Ayoub · Tâches 2 et 6]
 │   ├── test_toxicity.py                                  # Tests du verdict et du score.  [Imane · Tâche 3]
-│   └── test_workflow.py                                  # Tests du parcours avec une base simulée (monkeypatch).  [Driss · Tâche 3]
+│   └── test_workflow.py                                  # Tests du parcours avec une base simulée (monkeypatch).  [Amina · Tâche 3]
 ├── .env.example                                          # Modèle du fichier de réglages, à copier en .env (jamais commité).  [Youssef · Tâche 1]
 ├── .gitignore                                            # Ce que Git n'envoie jamais : .env, PDF, uploads, caches.  [Youssef · Tâche 1]
 ├── docker-compose.yml                                    # Recette d'Oracle Free 23c : même base pour les 5 membres.  [Youssef · Tâche 2]
